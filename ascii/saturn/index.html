@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#05060b">
+<meta name="theme-color" content="#080817">
 <title>Saturn</title>
 <style>
-html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#05060b; color:#d8cbb7; }
+html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#080817; color:#d8cbb7; }
 canvas { display:block; width:100%; height:100%; }
 p { margin:1rem; font:14px system-ui; }
 </style>
@@ -16,7 +16,13 @@ p { margin:1rem; font:14px system-ui; }
 <noscript><p>Enable JavaScript to play the scene.</p></noscript>
 <script>
 "use strict";
-const canvas = document.querySelector("canvas");
+const display = document.querySelector("canvas");
+const output = display.getContext("2d", {alpha:false});
+const canvas = document.createElement("canvas");
+const sampler = document.createElement("canvas");
+const samples = sampler.getContext("2d", {alpha:false, willReadFrequently:true});
+const ramp = " .,:;irsxX#%@";
+let columns, rows, cellWidth, cellHeight;
 const ctx = canvas.getContext("2d", {alpha:false});
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const skyTiles = new Map();
@@ -186,7 +192,7 @@ function makeSkyTile(index) {
     const field=dust(worldX/w,y/h);
     const grain=hash(worldX+6,y+70);
     const glow=field*94+grain*4;
-    bg.fillStyle=`rgb(${Math.round(2+glow*.94)},${Math.round(3+glow*.97)},${Math.round(5+glow)})`;
+    bg.fillStyle=`rgb(${Math.round(2+glow*.94)},${Math.round(3+glow*.97)},${Math.round(5+glow*1.07)})`;
     bg.fillRect(x,y,step,step);
     if (grain>.86-field*.82) {
       const fleck=Math.round(13+field*193+grain*19);
@@ -224,12 +230,25 @@ function makeStarTile(index) {
   return stars;
 }
 function resize() {
-  w=canvas.clientWidth; h=canvas.clientHeight;
+  w=display.clientWidth; h=display.clientHeight;
   pad=Math.ceil(Math.max(w,h)*.10);
   dpr=Math.min(devicePixelRatio || 1,2);
   for(const layer of [canvas,planet]) {
     layer.width=Math.max(1,Math.round((w+(layer===planet ? 2*pad : 0))*dpr));
     layer.height=Math.max(1,Math.round((h+(layer===planet ? 2*pad : 0))*dpr));
+  }
+  display.width=canvas.width;
+  display.height=canvas.height;
+  if(w && h) {
+    columns=Math.ceil(w/(w<600 ? 3.6 : 5.4));
+    rows=Math.ceil(h/(w<600 ? 5.1 : 7.4));
+    cellWidth=display.width/columns;
+    cellHeight=display.height/rows;
+    sampler.width=columns;
+    sampler.height=rows;
+    output.font=`${cellWidth/.602}px monospace`;
+    output.textAlign="center";
+    output.textBaseline="middle";
   }
   if(!w || !h) return;
   for(const layer of [canvas,planet]) layer.getContext("2d").setTransform(dpr,0,0,dpr,0,0);
@@ -313,7 +332,7 @@ function drawMeteors(t) {
 // Every mark travels with the ice. Ringlets wind at different speeds,
 // while clusters within a ringlet retain their shape as they pass.
 const ice=[];
-for (let i=0;i<84000;i++) {
+for (let i=0;i<113000;i++) {
   const r=1.22+1.124*hash(i,831);
   if (hash(i,186)>ringDensity(r)) continue;
   ice.push({
@@ -322,7 +341,7 @@ for (let i=0;i<84000;i++) {
     cluster:0
   });
 }
-for (let group=0;group<140;group++) {
+for (let group=0;group<176;group++) {
   const r=1.27+1.064*hash(group,563);
   if(ringDensity(r)<.19) continue;
   const origin=tau*hash(group,44);
@@ -337,7 +356,7 @@ for (let group=0;group<140;group++) {
     });
   }
 }
-const iceColors=["#282a31","#50525a","#85868a","#c4c2bd","#eee9df"];
+const iceColors=["#302722","#645246","#a28972","#d5bd99","#fff1d4"];
 const iceGlyphs=".,:;*+";
 function drawIce(t) {
   const paths=iceColors.map(()=>new Path2D());
@@ -366,7 +385,7 @@ function drawIce(t) {
     paths[shade].moveTo(px,py);
     paths[shade].lineTo(px+length*(ct*tx-st*ty),py+length*(st*tx+ct*ty));
   }
-  ctx.lineWidth=scale*1.08;
+  ctx.lineWidth=scale*1.24;
   for (let i=0;i<paths.length;i++) {
     ctx.strokeStyle=iceColors[i];
     ctx.stroke(paths[i]);
@@ -404,20 +423,61 @@ function drawStorms(t) {
   ctx.globalAlpha=1;
 }
 
+function drawCharacters(t) {
+  samples.imageSmoothingQuality="medium";
+  samples.drawImage(canvas,0,0,columns,rows);
+  const pixels=samples.getImageData(0,0,columns,rows).data;
+  output.fillStyle="#080817";
+  output.fillRect(0,0,display.width,display.height);
+  const beat=Math.floor(t*12);
+  const fade=t*12-beat;
+  for(let row=0;row<rows;row++) for(let col=0;col<columns;col++) {
+    const index=4*(row*columns+col);
+    const r=pixels[index], g=pixels[index+1], b=pixels[index+2];
+    const light=.2126*r+.7152*g+.0722*b;
+    if(light<7) continue;
+    const flutter=mix(hash(col+beat*31,row),hash(col+(beat+1)*31,row),fade)-.5;
+    const density=clamp(Math.pow((light-6)/185,.68));
+    const level=Math.max(0,Math.min(ramp.length-1,Math.floor(density*(ramp.length-1)+.8+flutter*.85)));
+    if(!level) continue;
+    const ink=Math.round(Math.min(255,38+light*2.4)/12)*12;
+    const tint=Math.max(-24,Math.min(40,Math.round((r-b)/5)*5));
+    output.fillStyle=`rgb(${ink+tint},${ink},${ink-tint})`;
+    output.fillText(ramp[level],(col+.5)*cellWidth,(row+.5)*cellHeight,cellWidth);
+  }
+}
+// Ring material attenuates the starlight behind it. Leave the gaps open
+// and apply the same ASCII conversion to the entire finished frame.
+function shadeSkyBehindRings() {
+  const bands=[[1.22,1.40,.26],[1.40,1.50,.43],[1.50,1.945,.67],
+    [2.017,2.247,.56],[2.266,2.326,.45],[2.328,2.343,.23]];
+  for(const [inner,outer,opacity] of bands) {
+    ctx.fillStyle=`rgba(7,7,12,${opacity})`;
+    ctx.beginPath();
+    ctx.ellipse(cx,cy,outer*radius,outer*radius*opening,tilt,0,tau);
+    ctx.ellipse(cx,cy,inner*radius,inner*radius*opening,tilt,0,tau);
+    ctx.fill("evenodd");
+  }
+}
 function draw(t) {
   if(!w || !h) return;
   drawSky(t);
   drawStars(t);
   if(!motion.matches) drawMeteors(t);
+  shadeSkyBehindRings();
   ctx.drawImage(planet,-pad,-pad,w+2*pad,h+2*pad);
   drawStorms(t);
   drawIce(t);
+  drawCharacters(t);
 }
-let elapsed=0, previous=null, frame=0;
+let elapsed=0, previous=null, frame=0, lastPaint=-Infinity;
 function tick(now) {
   if(previous!==null) elapsed+=Math.min(.1,(now-previous)/1000);
   previous=now;
-  draw(elapsed);
+  if(now-lastPaint>=1000/30-1) {
+    draw(elapsed);
+    lastPaint=now;
+  }
   frame=requestAnimationFrame(tick);
 }
 function updatePlayback() {
