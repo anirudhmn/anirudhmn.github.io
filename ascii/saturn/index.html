@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05060b">
+<title>Saturn</title>
+<style>
+html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#05060b; color:#d8cbb7; }
+canvas { display:block; width:100%; height:100%; }
+p { margin:1rem; font:14px system-ui; }
+</style>
+</head>
+<body>
+<canvas role="img" aria-label="An animated ASCII engraving of Saturn with tilted rings, a distant star cloud, and shooting stars."></canvas>
+<noscript><p>Enable JavaScript to play the scene.</p></noscript>
+<script>
+"use strict";
+const canvas = document.querySelector("canvas");
+const ctx = canvas.getContext("2d", {alpha:false});
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const skyTiles = new Map();
+const starTiles = new Map();
+const planet = document.createElement("canvas");
+const tau = Math.PI * 2;
+const clamp = x => Math.max(0, Math.min(1, x));
+const mix = (a,b,t) => a + (b-a)*t;
+const smooth = (a,b,x) => { const t=clamp((x-a)/(b-a)); return t*t*(3-2*t); };
+function hash(x,y) {
+  let v = Math.imul(x, 1597334677) ^ Math.imul(y, 3812015801);
+  v = Math.imul(v ^ (v >>> 16), 2246822519);
+  return ((v ^ (v >>> 13)) >>> 0) / 4294967296;
+}
+function noise(x,y) {
+  const i=Math.floor(x), j=Math.floor(y);
+  const u=smooth(0,1,x-i), v=smooth(0,1,y-j);
+  return mix(mix(hash(i,j),hash(i+1,j),u),mix(hash(i,j+1),hash(i+1,j+1),u),v);
+}
+function clouds(x,y) {
+  return .55*noise(x,y)+.27*noise(2.1*x+11,2.1*y)+.12*noise(4.4*x,4.4*y+8)+.06*noise(9*x,9*y);
+}
+function dust(x,y) {
+  const spine=y-(.52+.26*Math.cos(3.75*x+.3)+.14*Math.sin(1.12*x+.6));
+  const folds=clouds(x*13+3,y*16+9);
+  const filaments=clouds(x*24+folds*2,y*39+folds*4);
+  const knots=clouds(x*56+2,y*65+filaments*5);
+  const core=.36+.64*noise(x*1.6+12,8);
+  const halo=Math.exp(-spine*spine/.029);
+  const ridge=Math.exp(-((spine+(folds-.52)*.115)**2)/(.003+.013*core));
+  const rift=Math.exp(-((spine-.021*Math.sin(x*31)+.013)**2)/.0009);
+  const branches=Math.exp(-((spine+.039+.035*Math.sin(x*18))**2)/.00044);
+  const extinction=1-(.89*rift+.41*branches)*(1-.48*smooth(.42,.75,filaments));
+  return clamp((.28*halo*folds + ridge*(.43+.78*core)*
+    smooth(.18,.79,.42*folds+.38*filaments+.20*knots))*extinction);
+}
+
+const tilt = -.47;
+const opening = .47;
+const depth = Math.sqrt(1-opening**2);
+const ct=Math.cos(tilt), st=Math.sin(tilt);
+const light = [-.76,-.63,.16];
+const dot = (x,y,z) => x*light[0]+y*light[1]+z*light[2];
+const polar = .914;
+function radiusSquared(x,y,z) {
+  const latitude = opening*z-depth*y;
+  return x*x+y*y+z*z+(1/polar**2-1)*latitude*latitude;
+}
+function planetDepth(x,y) {
+  const flat=1/polar**2-1;
+  const a=1+flat*opening**2, b=-flat*opening*depth*y;
+  const c=x*x+y*y*(1+flat*depth**2)-1;
+  const d=b*b-a*c;
+  return d>=0 ? (-b+Math.sqrt(d))/a : -Infinity;
+}
+function ringDensity(r) {
+  const grooves=.75+.13*Math.sin(96*r)+.075*Math.sin(297*r)+.045*Math.sin(591*r);
+  const main=.25+.63*smooth(1.42,1.56,r)-.26*smooth(1.97,2.06,r);
+  const cassini=1-.94*smooth(1.929,1.948,r)*(1-smooth(2.014,2.026,r));
+  const encke=1-.91*Math.exp(-((r-2.256)**2)/.000032);
+  const edge=smooth(1.22,1.28,r)*(1-smooth(2.305,2.330,r));
+  return main*grooves*cassini*encke*edge+.38*Math.exp(-((r-2.335)**2)/.000018);
+}
+const cloudSpots=[
+  [.59,-.58,.27,.064], [.46,-1.02,.16,.037], [.24,-.44,.13,.031],
+  [-.31,-.63,.25,.048], [-.52,-1.05,.14,.038], [.76,-.23,.11,.043]
+];
+function globeColor(x,y,z) {
+  const axis=opening*z-depth*y;
+  const flatten = (1/polar**2-1)*axis;
+  const nx=x, ny=y-flatten*depth, nz=z+flatten*opening;
+  const n=Math.hypot(nx,ny,nz);
+  const incidence=dot(nx,ny,nz)/n;
+  const lon=Math.atan2(x,z*depth+y*opening);
+  const lat=Math.asin(Math.max(-1,Math.min(1,axis/polar)));
+  const curl=clouds(lon*4+60,lat*20+23)-.5;
+  const band=lat+.043*curl+.007*Math.sin(lon*7+lat*12);
+  const equator=Math.exp(-((band-.025)**2)/.021);
+  const ochreBelt=Math.exp(-((band-.32)**2)/.009);
+  const polarHood=smooth(.80,1.41,Math.abs(band));
+  const belts=.72+.19*equator-.13*ochreBelt-.17*polarHood
+    +.10*Math.cos(15*band+.8)+.065*Math.sin(43*band)+.037*Math.sin(91*band);
+  const texture=.73+.48*clouds(lon*9+16,band*72+131);
+  let spots=0;
+  for (const [latitude,longitude,width,height] of cloudSpots) {
+    const u=(lon-longitude)/width, v=(lat-latitude)/height;
+    const oval=u*u+v*v;
+    if(oval>7) continue;
+    const curl=Math.atan2(v,u)+3.2*Math.sqrt(oval);
+    spots+=Math.exp(-oval*.72)*(.19+.14*Math.cos(2*curl))-.13*Math.exp(-((oval-1.65)**2)*.92);
+  }
+  // Follow the sunlight from the globe to the ring plane for the ring's shadow.
+  const sunAxis=opening*light[2]-depth*light[1];
+  const ray=-axis/sunAxis;
+  const intercept=Math.hypot(x+ray*light[0],y+ray*light[1],z+ray*light[2]);
+  const ringShadow=ray>0 ? .47*smooth(1.35,1.48,intercept)*(1-smooth(2.30,2.34,intercept))*
+    (1-.78*smooth(1.94,1.96,intercept)*(1-smooth(2.01,2.03,intercept))) : 0;
+  const limb=Math.pow(1-clamp(nz/n),4)*smooth(-.15,.55,incidence);
+  const streak=.88+.09*Math.sin(160*band+5*curl)+.05*Math.sin(288*band+14*curl);
+  const glow=(.020+1.17*Math.pow(clamp(incidence),.72)*(1-ringShadow))*(belts*texture*streak+spots)+.26*limb;
+  return [glow, clamp(.54+.29*ochreBelt+.12*equator+.10*Math.cos(14*band+.6)-.34*polarHood-.31*limb), 1];
+}
+function sample(px,py) {
+  const x=ct*px+st*py, y=-st*px+ct*py;
+  const front=planetDepth(x,y);
+  return front !== -Infinity ? globeColor(x,y,front) : [0,0,0];
+}
+
+let w,h,dpr,cx,cy,radius,pad, meteors=[];
+function drawPlanet() {
+  const ink=planet.getContext("2d");
+  ink.clearRect(-pad,-pad,w+2*pad,h+2*pad);
+  const cellX=w<600 ? 2.05 : 3.05, cellY=cellX*1.27;
+  const glyphs=" .,:;irsxX%#@";
+  const palette=Array.from({length:32},(_,l)=>Array.from({length:12},(_,c)=>{
+    const t=l/31, warmth=c/11;
+    const gray=Math.round(3+251*t);
+    return `rgb(${gray},${Math.round(gray-(7+9*warmth)*t)},${Math.round(gray-(9+28*warmth)*t)})`;
+  }));
+  ink.font=`${cellY*1.15}px monospace`;
+  ink.textAlign="center";
+  ink.textBaseline="middle";
+  for (let j=Math.floor(-pad/cellY); j<(h+pad)/cellY; j++) {
+    const py=(j+.5)*cellY;
+    if (Math.abs(py-cy)>radius*1.75) continue;
+    for (let i=Math.floor(-pad/cellX); i<(w+pad)/cellX; i++) {
+      const px=(i+.5)*cellX;
+      if (Math.abs(px-cx)>radius*2.36) continue;
+      const core=sample((px-cx)/radius,(py-cy)/radius);
+      const upper=sample((px-cx-.28*cellX)/radius,(py-cy-.28*cellY)/radius);
+      const lower=sample((px-cx+.28*cellX)/radius,(py-cy+.28*cellY)/radius);
+      const opacity=(core[2]+upper[2]+lower[2])/3;
+      if (opacity<.007) continue;
+      const luminance=(core[0]+upper[0]+lower[0])/3;
+      const grain=hash(i+45,j+53);
+      const warm=(core[1]+upper[1]+lower[1])/(Number(core[2]>0)+Number(upper[2]>0)+Number(lower[2]>0));
+      const tone=Math.round(clamp(warm)*11);
+      ink.globalAlpha=opacity;
+      ink.fillStyle=palette[Math.round(clamp(luminance*.38)*31)][tone];
+      ink.fillRect(i*cellX,j*cellY,cellX+.15,cellY+.15);
+      const level=clamp(Math.pow(Math.max(0,luminance),.78)+.19*(grain-.48));
+      if (level<.045) continue;
+      ink.globalAlpha=1;
+      ink.fillStyle=palette[Math.round(clamp(.12+level*1.17)*31)][tone];
+      const index=Math.min(glyphs.length-1,Math.floor(level*glyphs.length));
+      const contour=core[3] ? (py<cy ? "/" : "\\") : (py-cy<-.37*radius ? "/" : "-");
+      const etched=level>.13 && level<.66 && (grain>.79 || Math.abs(upper[0]-lower[0])>.085);
+      const glyph=etched ? contour : core[3] && level<.74 ? " .,:-~==+*"[Math.min(9,Math.floor(level*14))] : glyphs[index];
+      ink.fillText(glyph,px,py,cellX);
+    }
+  }
+  ink.globalAlpha=1;
+}
+function makeSkyTile(index) {
+  const tile=document.createElement("canvas");
+  const size=Math.ceil(w/4);
+  const tileRatio=Math.min(dpr,1.5);
+  tile.width=Math.ceil(size*tileRatio);
+  tile.height=Math.ceil(h*tileRatio);
+  const bg=tile.getContext("2d",{alpha:false});
+  bg.setTransform(tile.width/size,0,0,tile.height/h,0,0);
+  const step=w<600 ? 2 : 3;
+  bg.font="5px monospace";
+  bg.textBaseline="top";
+  for(let y=0;y<h;y+=step) for(let x=0;x<size;x+=step) {
+    const worldX=index*size+x;
+    const field=dust(worldX/w,y/h);
+    const grain=hash(worldX+6,y+70);
+    const glow=field*94+grain*4;
+    bg.fillStyle=`rgb(${Math.round(2+glow*.94)},${Math.round(3+glow*.97)},${Math.round(5+glow)})`;
+    bg.fillRect(x,y,step,step);
+    if (grain>.86-field*.82) {
+      const fleck=Math.round(13+field*193+grain*19);
+      bg.fillStyle=`rgb(${fleck-6},${fleck},${fleck+13})`;
+      bg.fillText(grain>.98 ? ":" : ".",x,y);
+    }
+  }
+  return tile;
+}
+function drawSky(t) {
+  const size=Math.ceil(w/4);
+  const offset=t*w*.005;
+  const first=Math.floor(offset/size);
+  const last=Math.floor((offset+w)/size);
+  for (let index=first;index<=last+1;index++) {
+    if(!skyTiles.has(index)) skyTiles.set(index,makeSkyTile(index));
+    if(index<=last) ctx.drawImage(skyTiles.get(index),index*size-offset,0,size+.5,h);
+  }
+  for(const index of skyTiles.keys()) if(index<first || index>last+1) skyTiles.delete(index);
+}
+function makeStarTile(index) {
+  const stars=[];
+  const amount=Math.round(w*h/390);
+  for(let i=0;i<amount;i++) {
+    const seed=i+index*(amount+1);
+    const u=hash(seed,459), v=hash(seed,493);
+    const strength=hash(seed,587);
+    const field=dust(index+u,v);
+    if (hash(seed,770)>.47+field*1.65+strength**8*.27) continue;
+    const color=hash(seed,731);
+    stars.push({x:(index+u)*w,y:v*h,alpha:.14+.73*strength**3,
+      size:.5+1.45*strength**8, color:color<.24 ? "255,218,175" : color>.52 ? "175,204,255" : "236,237,242",
+      phase:hash(seed,27)*tau, rate:.64+2.25*hash(seed,108), flare:strength>.983});
+  }
+  return stars;
+}
+function resize() {
+  w=canvas.clientWidth; h=canvas.clientHeight;
+  pad=Math.ceil(Math.max(w,h)*.10);
+  dpr=Math.min(devicePixelRatio || 1,2);
+  for(const layer of [canvas,planet]) {
+    layer.width=Math.max(1,Math.round((w+(layer===planet ? 2*pad : 0))*dpr));
+    layer.height=Math.max(1,Math.round((h+(layer===planet ? 2*pad : 0))*dpr));
+  }
+  if(!w || !h) return;
+  for(const layer of [canvas,planet]) layer.getContext("2d").setTransform(dpr,0,0,dpr,0,0);
+  planet.getContext("2d").translate(pad,pad);
+  const tall=w/h<.9;
+  cx=w*(tall ? .58 : .68);
+  cy=h*(tall ? .57 : .54);
+  radius=tall ? Math.min(w*.335,h*.29) : Math.min(w*.265,h*.465);
+  skyTiles.clear();
+  starTiles.clear();
+  drawPlanet();
+  draw(elapsed);
+}
+
+function drawStars(t) {
+  const offset=t*w*.0075;
+  const first=Math.floor((offset-24)/w), last=Math.floor((offset+w+24)/w);
+  for (const index of starTiles.keys()) if(index<first || index>last) starTiles.delete(index);
+  ctx.textBaseline="middle";
+  for(let index=first;index<=last;index++) {
+    if(!starTiles.has(index)) starTiles.set(index,makeStarTile(index));
+    for(const s of starTiles.get(index)) drawStar(s,t,offset);
+  }
+}
+function drawStar(s,t,offset) {
+    const wave=.62*Math.sin(s.phase+t*s.rate)+.38*Math.sin(s.phase*2.7-t*s.rate*1.83);
+    const pulse=s.alpha*(.78+wave*(s.flare ? .59 : .34));
+    const x=s.x-offset, y=s.y;
+    if(x< -24 || x>w+24) return;
+    ctx.fillStyle=`rgba(${s.color},${clamp(pulse)})`;
+    ctx.fillRect(x,y,s.size,s.size);
+    if (!s.flare) return;
+    const reach=2+7*clamp(pulse);
+    const halo=ctx.createRadialGradient(x,y,0,x,y,reach*2.5);
+    halo.addColorStop(0,`rgba(${s.color},${.50*clamp(pulse)})`);
+    halo.addColorStop(1,`rgba(${s.color},0)`);
+    ctx.fillStyle=halo;
+    ctx.fillRect(x-reach*2.5,y-reach*2.5,reach*5,reach*5);
+    ctx.font=`${Math.round(reach*2.1)}px monospace`;
+    ctx.textAlign="center";
+    ctx.fillStyle=`rgba(${s.color},${.62*clamp(pulse)})`;
+    ctx.fillText("+",x+.4,y+.4);
+}
+
+let nextMeteor=.75, meteorIndex=0;
+function drawMeteors(t) {
+  if(t>=nextMeteor) {
+    const i=meteorIndex++;
+    const track=i%4;
+    const x=[.13,.86,.72,.09][track], y=[.19,.12,.72,.64][track];
+    meteors.push({start:t,x,y,dx:track===1 || track===2 ? -.91 : .91,
+      dy:.29+hash(i,62)*.35, life:.89+.49*hash(i,663), length:.15+.14*hash(i,53)});
+    nextMeteor=t+3.1+5.5*hash(i,221);
+  }
+  meteors=meteors.filter(m=>t-m.start<m.life);
+  const scale=Math.min(w,h);
+  for(const m of meteors) {
+    const progress=(t-m.start)/m.life;
+    const distance=scale*.53*progress;
+    const x=m.x*w+m.dx*distance, y=m.y*h+m.dy*distance;
+    const tail=scale*m.length*smooth(0,.46,progress);
+    const visibility=smooth(0,.15,progress)*(1-smooth(.62,1,progress));
+    if(tail<.1 || visibility<=0) continue;
+    const tx=x-m.dx*tail, ty=y-m.dy*tail;
+    const streak=ctx.createLinearGradient(tx,ty,x,y);
+    streak.addColorStop(0,"rgba(108,153,225,0)");
+    streak.addColorStop(.68,`rgba(153,189,253,${visibility*.39})`);
+    streak.addColorStop(1,`rgba(255,237,208,${visibility})`);
+    ctx.strokeStyle=streak;
+    ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(tx,ty); ctx.lineTo(x,y); ctx.stroke();
+    for(let i=1;i<21;i++) {
+      const p=i/21, jitter=(hash(i,39)-.5)*6*p;
+      ctx.fillStyle=`rgba(198,216,254,${visibility*(1-p)*.68})`;
+      ctx.fillRect(x-m.dx*tail*p+m.dy*jitter,y-m.dy*tail*p-m.dx*jitter,1,1);
+    }
+    ctx.fillStyle=`rgba(255,248,229,${visibility})`;
+    ctx.fillRect(x-.65,y-.65,1.8,1.8);
+  }
+}
+// Every mark travels with the ice. Ringlets wind at different speeds,
+// while clusters within a ringlet retain their shape as they pass.
+const ice=[];
+for (let i=0;i<84000;i++) {
+  const r=1.22+1.124*hash(i,831);
+  if (hash(i,186)>ringDensity(r)) continue;
+  ice.push({
+    r, theta:tau*hash(i,8311), speed:.32/r**1.5,
+    light:hash(i,192), phase:tau*hash(i,134), height:(hash(i,26)-.5)*.012,
+    cluster:0
+  });
+}
+for (let group=0;group<140;group++) {
+  const r=1.27+1.064*hash(group,563);
+  if(ringDensity(r)<.19) continue;
+  const origin=tau*hash(group,44);
+  for (let j=0;j<55;j++) {
+    const i=group*55+j;
+    const offset=hash(i,611)-.5;
+    ice.push({
+      r:r+offset*.022, theta:origin+(hash(i,97)-.5)*.22,
+      speed:.32/(r+offset*.007)**1.5,
+      light:.22+.78*hash(i,17), phase:tau*hash(group,777),
+      height:(hash(i,38)-.5)*.021, cluster:1
+    });
+  }
+}
+const iceColors=["#282a31","#50525a","#85868a","#c4c2bd","#eee9df"];
+const iceGlyphs=".,:;*+";
+function drawIce(t) {
+  const paths=iceColors.map(()=>new Path2D());
+  const scale=w<600 ? .78 : 1;
+  ctx.font=`${6.5*scale}px monospace`;
+  ctx.textBaseline="middle";
+  ctx.textAlign="center";
+  for (const p of ice) {
+    const theta=p.theta+t*p.speed;
+    const x=p.r*Math.cos(theta), orbitalY=p.r*Math.sin(theta);
+    const y=orbitalY*opening+p.height*depth, z=orbitalY*depth-p.height*opening;
+    const px=cx+radius*(ct*x-st*y), py=cy+radius*(st*x+ct*y);
+    if(px< -5 || px>w+5 || py< -5 || py>h+5 || z<planetDepth(x,y)) continue;
+    const along=dot(x,y,z);
+    const shadow=along<0 ? smooth(.97,1.08,radiusSquared(x-along*light[0],y-along*light[1],z-along*light[2])) : 1;
+    const facing=.60+.27*Math.cos(theta+.8)+.13*Math.cos(theta*4+p.phase);
+    const bright=(.19+p.light*.61+p.cluster*.21)*(.55+.45*facing)*(.23+.77*shadow);
+    const shade=Math.min(4,Math.floor(bright*5.6));
+    if (p.light>.965 && shade>=2) {
+      ctx.fillStyle=iceColors[shade];
+      ctx.fillText(iceGlyphs[Math.floor(p.phase/tau*iceGlyphs.length)],px,py);
+      continue;
+    }
+    const tx=-Math.sin(theta), ty=opening*Math.cos(theta);
+    const length=scale*(.45+1.95*p.light**3+p.cluster*1.25);
+    paths[shade].moveTo(px,py);
+    paths[shade].lineTo(px+length*(ct*tx-st*ty),py+length*(st*tx+ct*ty));
+  }
+  ctx.lineWidth=scale*1.08;
+  for (let i=0;i<paths.length;i++) {
+    ctx.strokeStyle=iceColors[i];
+    ctx.stroke(paths[i]);
+  }
+}
+
+const storms=[
+  {lat:.42,lon:-.83,width:.25,height:.091,phase:1.1,speed:.071},
+  {lat:-.29,lon:-.39,width:.34,height:.079,phase:4.1,speed:.061},
+  {lat:.68,lon:-1.72,width:.20,height:.075,phase:2.4,speed:.052},
+  {lat:-.54,lon:1.3,width:.20,height:.065,phase:.3,speed:.063}
+];
+function drawStorms(t) {
+  const shades=["#49474b","#78736e","#a59c90","#d2c6b6"];
+  ctx.font=`${w<600 ? 4 : 5.5}px monospace`;
+  ctx.textAlign="center";
+  for (const storm of storms) for (let i=0;i<460;i++) {
+    const arm=i%4, f=Math.floor(i/4)/115;
+    const spiral=arm*tau/4+f*9+t*.42+storm.phase;
+    const jitter=hash(i,88)-.5;
+    const lat=storm.lat+(Math.sin(spiral)*f+jitter*.28)*storm.height;
+    const lon=storm.lon+t*storm.speed+(Math.cos(spiral)*f+jitter*.3)*storm.width;
+    const surface=Math.cos(lat);
+    const x=Math.sin(lon)*surface, eq=Math.cos(lon)*surface;
+    const axis=polar*Math.sin(lat);
+    const y=opening*eq-depth*axis, z=depth*eq+opening*axis;
+    if (z<planetDepth(x,y)-.008) continue;
+    const sun=smooth(.02,.65,dot(x,y,z));
+    if(sun<.12) continue;
+    const px=cx+radius*(ct*x-st*y), py=cy+radius*(st*x+ct*y);
+    ctx.globalAlpha=sun*(.34+.54*(1-f));
+    ctx.fillStyle=shades[Math.floor(hash(i,222)*shades.length)];
+    ctx.fillText(".,:~"[Math.floor(hash(i,212)*4)],px,py);
+  }
+  ctx.globalAlpha=1;
+}
+
+function draw(t) {
+  if(!w || !h) return;
+  drawSky(t);
+  drawStars(t);
+  if(!motion.matches) drawMeteors(t);
+  ctx.drawImage(planet,-pad,-pad,w+2*pad,h+2*pad);
+  drawStorms(t);
+  drawIce(t);
+}
+let elapsed=0, previous=null, frame=0;
+function tick(now) {
+  if(previous!==null) elapsed+=Math.min(.1,(now-previous)/1000);
+  previous=now;
+  draw(elapsed);
+  frame=requestAnimationFrame(tick);
+}
+function updatePlayback() {
+  cancelAnimationFrame(frame);
+  previous=null;
+  if(!document.hidden && !motion.matches) frame=requestAnimationFrame(tick);
+  else if(!document.hidden) draw(elapsed);
+}
+resize();
+addEventListener("resize",resize);
+document.addEventListener("visibilitychange",updatePlayback);
+motion.addEventListener("change",updatePlayback);
+updatePlayback();
+</script>
+</body>
+</html>
