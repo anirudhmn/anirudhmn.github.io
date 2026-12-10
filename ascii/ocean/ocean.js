@@ -9,9 +9,8 @@ const ctx = canvas.getContext("2d", { alpha: false });
 const background = "#070f17";
 ctx.fillStyle = background;
 ctx.fillRect(0, 0, canvas.width, canvas.height);
-ctx.font = "9px monospace";
-ctx.textAlign = "center";
-ctx.textBaseline = "middle";
+ctx.font = '10.4px Menlo, "DejaVu Sans Mono", monospace';
+ctx.textBaseline = "alphabetic";
 
 const random = (a, b) => a + Math.random() * (b - a);
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -42,17 +41,22 @@ const grain = new Float32Array(count);
 const displayed = new Uint16Array(count);
 const pigments = [
   [64, 131, 150], [146, 179, 175], [98, 119, 139],
-  [156, 151, 109], [104, 130, 147], [76, 107, 94], [100, 143, 173]
+  [156, 151, 109], [104, 130, 147], [76, 107, 94], [100, 143, 173], [154, 100, 112], [158, 104, 75]
 ];
 const shades = pigments.map(rgb => Array.from({ length: 32 }, (_, i) => {
   const strength = i / 31 * 1.43;
   return `rgb(${rgb.map((value, channel) => Math.min(255, Math.round(value * strength + [7,15,23][channel]))).join(",")})`;
 }));
-const ramps = ["'\x60.", ".,:", ":;~", "~-=+", "+ox", "x%#", "#%@"];
+const ramps = ["'\x60.", ".,:", ":;i", "+;x", "+ox", "x%#", "#%@"];
+
+function seabedY(x) {
+  x = clamp(x, 0, cols - 1);
+  const edge = Math.max(0, 1 - x / 87, (x - 237) / 65);
+  return 154 - edge ** 1.45 * 39 - 12 * noise(x / 19, 4);
+}
 
 for (let x = 0; x < cols; x++) {
-  const edge = Math.max(0, 1 - x / 87, (x - 237) / 65);
-  const floor = 154 - edge ** 1.45 * 39 - 12 * noise(x / 19, 4);
+  const floor = seabedY(x);
   for (let y = 0; y < rows; y++) {
     const i = y * cols + x;
     grain[i] = hash(x, y);
@@ -251,12 +255,19 @@ function currentAt(x, y, time) {
   return surge.direction * Math.exp(-dx * dx - dy * dy) * Math.sin(Math.PI * age / 22);
 }
 
-function updateSchool(school, sharks, time, delta) {
+function updateSchool(school, schools, sharks, time, delta) {
   school.stretch = Math.abs(currentAt(school.x, school.y, time)) * .68;
+  const partner = schools.find(other => other !== school && other.direction === school.direction
+    && Math.abs(other.distance - school.distance) < .29 && Math.abs(other.y - school.y) < 18
+    && Math.abs(other.x - school.x) < 47 && school.x > 40 && school.x < cols - 40);
+  const gather = partner ? .8 * clamp(1 - Math.abs(partner.x - school.x) / 47, 0, 1) : 0;
   for (const member of school.members) {
     const x = school.x + school.direction * member.x * (1 + school.stretch);
     const y = school.y + member.y;
-    let pressure = 0, targetX = 0, targetY = 0;
+    const orbit = time * 1.75 + member.phase;
+    let pressure = 0;
+    let targetX = partner ? ((school.x + partner.x) / 2 - x + Math.cos(orbit) * 12) * gather : 0;
+    let targetY = partner ? ((school.y + partner.y) / 2 - y + Math.sin(orbit) * 9) * gather : 0;
     for (const shark of sharks) {
       const nose = shark.x + shark.direction * shark.members[0].size * .43;
       const dx = x - nose;
@@ -274,13 +285,24 @@ function updateSchool(school, sharks, time, delta) {
     member.evadeX += (targetX - member.evadeX) * response;
     member.evadeY += (targetY - member.evadeY) * response;
     const bank = clamp(Math.abs(member.evadeY - previousY) / (25 * delta), 0, 1);
-    member.flash = Math.max(member.flash * Math.exp(-delta * 5), bank * clamp(pressure * 3, 0, 1));
+    member.flash = Math.max(member.flash * Math.exp(-delta * 5), bank * clamp(pressure * 3, 0, 1), gather * .47 * Math.max(0, Math.cos(orbit)) ** 3);
   }
 }
 
 let nextWhale = random(19, 31);
 let closeWhale;
-let nextVisitor = random(7, 14);
+const visitorTypes = {
+  ray: [1, 27, 33, 11, 15, 96, 104],
+  dolphin: [4, 15, 22, 23, 27, 13, 26],
+  flying: [7, 5, 8, 24, 29, 15, 20],
+  puffer: [1, 12, 17, 8, 11, 88, 108],
+  squid: [1, 23, 30, 11, 15, 73, 102],
+  angler: [1, 12, 17, 9, 13, 103, 117],
+  jelly: [5, 3, 6, 6, 9, 105, 130]
+};
+const openingVisitors = ["ray", "angler"];
+let visitorQueue = [];
+let nextVisitor = 1;
 let visitors = [];
 
 function updateEncounters(time, delta) {
@@ -300,42 +322,165 @@ function updateEncounters(time, delta) {
       nextWhale = time + random(42, 78);
     }
   }
-  if (!visitors.length && time >= nextVisitor) {
-    const kind = Math.random() < .5 ? "ray" : "jelly";
+  if (time >= nextVisitor) {
+    if (!visitorQueue.length) {
+      visitorQueue = Object.keys(visitorTypes);
+      for (let i = visitorQueue.length - 1; i > 0; i--) {
+        const j = Math.floor(random(0, i + 1));
+        [visitorQueue[i], visitorQueue[j]] = [visitorQueue[j], visitorQueue[i]];
+      }
+    }
+    const kind = openingVisitors.shift() ?? visitorQueue.pop();
+    const [count, minSize, maxSize, minSpeed, maxSpeed, top, bottom] = visitorTypes[kind];
     const direction = Math.random() < .5 ? -1 : 1;
-    visitors = Array.from({ length: kind === "ray" ? 1 : Math.floor(random(3, 7)) }, () => ({
-      kind, direction, distance: random(.25, .67), phase: random(0, tau),
-      size: kind === "ray" ? random(13, 20) : random(2.6, 5.4),
-      speed: kind === "ray" ? random(8, 12) : random(2.7, 4.4),
-      x: direction > 0 ? -random(10, 38) : cols + random(10, 38),
-      y: kind === "ray" ? random(107, 119) : random(112, 150)
-    }));
-    nextVisitor = time + random(39, 65);
+    const band = random(top, bottom);
+    const speed = random(minSpeed, maxSpeed);
+    const depth = kind === "squid" ? .67 : random(.12, .38);
+    for (let i = 0; i < count; i++) {
+      const size = random(minSize, maxSize);
+      const entry = maxSize * (kind === "squid" ? 2.1 : 1.25) + 5 + i * random(7, 12);
+      visitors.push({
+        kind, direction, size, speed: speed + random(-1, 1), distance: depth,
+        phase: random(0, tau), x: direction > 0 ? -entry : cols + entry,
+        y: band + random(-2, 2)
+      });
+    }
+    nextVisitor = time + (openingVisitors.length ? random(4, 6) : random(9, 14));
   }
   for (const visitor of visitors) {
     const drift = currentAt(visitor.x, visitor.y, time);
-    visitor.x += delta * (drift * 2 + visitor.direction * visitor.speed + (visitor.kind === "jelly" ? Math.sin(time * .5 + visitor.phase) * .55 : 0));
-    if (visitor.kind === "jelly") visitor.y -= delta * visitor.speed * (.85 + .3 * Math.sin(time * 2 + visitor.phase));
+    const progress = visitor.direction > 0 ? visitor.x : cols - visitor.x;
+    visitor.x += delta * (drift * 2 + visitor.direction * visitor.speed);
+    if (visitor.kind === "jelly" && progress > 0) visitor.y -= delta * 2.6;
   }
-  visitors = visitors.filter(visitor => visitor.x > -45 && visitor.x < cols + 45 && visitor.y > -10);
+  visitors = visitors.filter(({ x, y, size, direction }) =>
+    (direction > 0 ? x - cols : -x) < size * 2.4 + 8 && y > -20);
 }
 
+// Side-on profiles in body lengths. The second contour carries the moving fin or tail.
+const visitorProfiles = {
+  ray: [
+    [[-.79,.01],[-.52,-.05],[-.22,-.15],[.12,-.19],[.43,-.14],[.73,-.045],[.82,.018],[.50,.095],[.22,.11],[-.08,.14],[-.43,.096]],
+    [[-.58,.035],[-.28,.08],[.09,.06],[-.21,.25],[-.53,.36],[-.82,.38],[-.68,.24]]
+  ],
+  dolphin: [
+    [[-.76,.012],[-.55,-.062],[-.30,-.145],[.02,-.185],[.31,-.166],[.49,-.102],[.55,-.027],[.73,-.006],[.76,.033],[.55,.065],[.32,.133],[.04,.143],[-.28,.103],[-.53,.049]],
+    [[-.24,-.122],[-.12,-.23],[-.10,-.35],[-.025,-.32],[.025,-.24],[.002,-.162]],
+    [[.16,.072],[.05,.184],[-.16,.258],[-.13,.205],[-.042,.103]],
+    [[-.69,0],[-.92,-.17],[-1.04,-.19],[-.94,-.069],[-.90,.008],[-1.015,.15],[-.91,.128]]
+  ],
+  flying: [
+    [[-.72,0],[-.29,-.105],[.18,-.14],[.58,-.066],[.7,0],[.49,.09],[.04,.11],[-.39,.063]],
+    [[-.53,0],[-.91,-.23],[-.84,-.034],[-.94,.29],[-.65,.09]],
+    [[.31,.04],[.04,.16],[-.34,.40],[-.62,.45],[-.53,.29],[-.21,.08]]
+  ],
+  puffer: [
+    [[-.72,.015],[-.50,-.12],[-.33,-.32],[-.06,-.43],[.23,-.42],[.49,-.31],[.65,-.16],[.73,-.066],[.80,-.049],[.80,.031],[.71,.083],[.59,.24],[.36,.36],[.11,.41],[-.18,.37],[-.41,.24],[-.57,.09]],
+    [[-.64,.01],[-.84,-.17],[-.99,-.21],[-.93,-.05],[-.98,.17],[-.85,.15]],
+    [[.18,.07],[.01,.12],[-.18,.24],[-.19,.14],[-.10,.064]]
+  ],
+  squid: [
+    [[-.80,-.01],[-.56,-.21],[-.21,-.22],[.27,-.15],[.46,-.09],[.65,-.11],[.77,-.04],[.78,.07],[.57,.13],[.39,.10],[-.05,.151],[-.51,.117]],
+    [[-.80,-.02],[-.60,-.37],[-.46,-.35],[-.18,-.12],[-.51,.11],[-.63,.27]]
+  ],
+  angler: [
+    [[-.73,.02],[-.49,-.10],[-.30,-.28],[-.04,-.42],[.28,-.43],[.56,-.33],[.72,-.17],[.77,-.07],[.57,-.05],[.37,.02],[.69,.06],[.79,.16],[.67,.29],[.40,.38],[.02,.38],[-.31,.24],[-.55,.10]],
+    [[-.55,.01],[-.85,-.19],[-.93,-.11],[-.86,.02],[-.93,.21],[-.79,.16]]
+  ]
+};
+
 function drawVisitor(visitor, time) {
-  const { x, y, size, phase, direction, distance } = visitor;
+  const { x, y, size, phase, direction, distance, kind } = visitor;
   const beat = Math.sin(time * 2.3 + phase);
-  const visibility = 1 - distance * .68;
-  if (visitor.kind === "ray") {
-    for (let trail = 0; trail < size * 1.15; trail++) {
-      plot(x - direction * (size * .57 + trail), y + Math.sin(trail * .18 - time * 2) * trail * .08, .32, 2, visibility);
+  const visibility = 1 - distance * .54;
+  // Jet propulsion carries the squid mantle-first, with its arms streaming behind.
+  const facing = kind === "squid" ? -direction : direction;
+  const ink = (u, v, light, tint = 4, opacity = visibility) => plot(x + facing * u, y + v, light, tint, opacity);
+  const line = (x0, y0, x1, y1, value, tint) => {
+    const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 1.5);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / Math.max(1, steps);
+      ink(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, value, tint);
     }
-    for (let dx = -size; dx <= size; dx++) {
-      const profile = 1 - Math.abs(dx / size);
-      const wing = Math.sin(time * 2.5 - dx * .14 + phase) * (1 - profile) * 4;
-      const thickness = 1 + profile * 4.1;
-      for (let dy = -thickness; dy <= thickness; dy++) {
-        plot(x + direction * dx, y + wing + dy, .38 + profile * .30 - Math.abs(dy) * .036, 4, visibility);
+  };
+
+  if (kind !== "jelly") {
+    const progress = direction > 0 ? x : cols - x;
+    const jump = Math.max(0, 1 - ((progress - cols * (.43 + .07 * Math.sin(phase))) / 31) ** 2);
+    const lift = kind === "flying" ? (2 - y) * jump : kind === "dolphin" ? 6 * Math.sin(progress * .031 + phase) : beat * 1.2;
+    const scaleY = size * cellWidth / cellHeight;
+    if (kind === "ray") {
+      let previous = [-size * .69, lift + .8];
+      for (let u = 1; u <= size * 1.16; u++) {
+        const next = [-size * .69 - u, lift + .8 + Math.sin(u * .16 - time * 2) * u * .095];
+        line(...previous, ...next, .44, 4);
+        previous = next;
       }
     }
+
+    const profiles = visitorProfiles[kind];
+    for (let part = 0; part < profiles.length; part++) {
+      const contour = profiles[part].map(([u, v]) => {
+        const flex = kind === "ray" ? beat * Math.abs(v) * .33
+          : kind === "dolphin" ? beat * clamp((-u - .28) / .76, 0, 1) ** 2 * .16
+          : kind === "flying" && part === 2 ? v * (jump - 1) * .72
+          : kind === "puffer" && part > 0 ? beat * Math.abs(u) * .12 : 0;
+        return [u, v + flex];
+      });
+      const top = Math.floor(Math.min(...contour.map(point => point[1])) * scaleY);
+      const bottom = Math.ceil(Math.max(...contour.map(point => point[1])) * scaleY);
+      for (let row = top; row <= bottom; row++) {
+        const v = row / scaleY;
+        const crossings = [];
+        for (let i = 0, j = contour.length - 1; i < contour.length; j = i++) {
+          const [ax, ay] = contour[j], [bx, by] = contour[i];
+          if ((ay > v) !== (by > v)) crossings.push((ax + (bx - ax) * (v - ay) / (by - ay)) * size);
+        }
+        crossings.sort((a, b) => a - b);
+        for (let i = 0; i + 1 < crossings.length; i += 2) {
+          for (let u = Math.ceil(crossings[i]); u <= crossings[i + 1]; u++) {
+            const grain = noise(u * .26 + phase, row * .5);
+            const flank = Math.exp(-((v + .075) ** 2) / .027);
+            let value = .42 + .29 * flank + .09 * grain - .09 * Math.min(1, part);
+            const tint = kind === "squid" ? 7 : kind === "puffer" && v < .17 ? 3 : v > .065 && part === 0 ? 1 : 4;
+            if (kind === "puffer" && part === 0 && v < .22 && grain > .58) value -= .21;
+            if (kind === "angler") value += .12 * u / size;
+            ink(u, lift + row, value, tint);
+          }
+        }
+      }
+    }
+
+    if (kind === "squid") {
+      const reach = size * 1.35;
+      for (let arm = -3; arm <= 3; arm++) {
+        for (let u = 0; u < reach * (1 - Math.abs(arm) * .15); u += .45) {
+          ink(size * .66 + u, lift + arm * (.65 + u * .085) + Math.sin(u * .32 - time * 4 + phase) * u * .115, .63 - u / reach * .16, 7);
+        }
+      }
+    }
+    if (kind === "angler") {
+      let previous = [size * .12, lift - size * .25];
+      for (let i = 1; i <= 16; i++) {
+        const t = i / 16;
+        const next = [size * (.12 + .76 * t), lift - size * (.25 + .46 * Math.sin(t * 2.22))];
+        line(...previous, ...next, .61, 1);
+        previous = next;
+      }
+      const [tipX, tipY] = previous;
+      for (let u = -2; u <= 2; u++) {
+        for (let v = -2; v <= 2; v++) {
+          const radius = Math.hypot(u, v * 1.45);
+          if (radius < 2.8) ink(tipX + u, tipY + v, 1.19 - radius * .20 + beat * .08, 1);
+        }
+      }
+      for (let u = .48; u < .75; u += .1) ink(size * u, lift + 1, .68, 1);
+    }
+    if (kind === "flying" && Math.abs(jump - .48) < .21) {
+      for (let n = 1; n <= 4; n++) ink(-n * 1.8, 8 - y - Math.sin(n + phase) * 2, .67 - n * .06, 1);
+    }
+    const eye = kind === "ray" ? .47 : .51;
+    ink(size * eye, lift - 1, .22, 4);
     return;
   }
   const radius = size * (1 + beat * .13);
@@ -389,6 +534,89 @@ function paintWater(time, delta) {
   }
 }
 
+function spawnStarfish(direction, delay) {
+  const radius = random(4.8, 7.1);
+  return { direction, radius, x: direction > 0 ? -radius - 1 : cols + radius,
+    speed: random(.65, 1.2), angle: random(0, tau), delay };
+}
+
+const starfish = [spawnStarfish(1, 0), spawnStarfish(-1, 3), spawnStarfish(1, 17)];
+
+function drawStarfish(time, delta) {
+  for (let i = 0; i < starfish.length; i++) {
+    const star = starfish[i];
+    if (time < star.delay) continue;
+    const { direction, radius, angle } = star;
+    star.x += direction * star.speed * delta;
+    if ((direction > 0 ? star.x - cols : -star.x) > radius + 2) {
+      starfish[i] = spawnStarfish(-direction, time + random(3, 12));
+      continue;
+    }
+    const y = seabedY(star.x) + 4;
+    const spin = angle + .07 * Math.sin(time * .6 + angle);
+    const armAngle = tau / 5;
+    const heightRatio = cellWidth / cellHeight;
+    for (let row = Math.ceil(y - radius * heightRatio); row <= y + radius * heightRatio; row++) {
+      for (let col = Math.ceil(star.x - radius); col <= star.x + radius; col++) {
+        const dx = col - star.x;
+        const dy = (row - y) / heightRatio;
+        const theta = Math.atan2(dy, dx) - spin;
+        const arm = Math.round(theta / armAngle);
+        const gap = theta - arm * armAngle;
+        const distance = Math.hypot(dx, dy);
+        const reach = radius * (.91 + .07 * Math.sin(arm * armAngle + time * 1.3 + angle));
+        const along = distance * Math.cos(gap);
+        const across = distance * Math.abs(Math.sin(gap));
+        const width = radius * .24 * (1 - along / reach) ** .7;
+        if (distance > radius * .31 && (along >= reach || across > width)) continue;
+        const ridge = Math.max(0, 1 - across / (radius * .20));
+        plot(col, row, .43 + .17 * ridge + .09 * hash(col, row), 8);
+      }
+    }
+  }
+}
+
+const crabs = [
+  { x: -13, direction: 1, size: 5.8, phase: random(0, tau) },
+  { x: cols + 23, direction: -1, size: 5.1, phase: random(0, tau) }
+];
+
+function drawCrabs(time, delta) {
+  for (const crab of crabs) {
+    const { direction, size, phase } = crab;
+    const step = time * 7 + phase;
+    crab.x += direction * delta * (2.0 + .85 * Math.sin(step));
+    if ((direction > 0 ? crab.x - cols : -crab.x) > 16) {
+      crab.x = direction > 0 ? -random(14, 35) : cols + random(14, 35);
+    }
+    const y = seabedY(crab.x) + 3;
+    for (const side of [-1, 1]) {
+      for (let leg = 0; leg < 4; leg++) {
+        const stride = Math.sin(step + leg * 1.38 + side);
+        const hip = side * (size - leg * .85);
+        const foot = side * (size + 3.8 - leg * 1.05 + stride);
+        const drop = 4.1 + leg * .40 - Math.max(0, stride);
+        for (let t = 0; t <= 1; t += .13) {
+          plot(crab.x + hip + (foot - hip) * t, y + 1 + drop * t - Math.sin(t * Math.PI) * 1.4, .49, 8);
+        }
+      }
+      const clawX = crab.x + side * (size + 1);
+      const clawY = y - 2.5 + Math.sin(step * .45 + side) * .8;
+      plot(clawX - side, clawY + 1, .59, 8);
+      plot(clawX, clawY, .71, 8);
+      plot(clawX + side, clawY - 1, .69, 8);
+      plot(clawX + side * 1.7, clawY + .5, .64, 8);
+    }
+    for (let u = -size; u <= size; u += .7) {
+      const shell = Math.sqrt(Math.max(0, 1 - (u / size) ** 2));
+      for (let v = -2.7 * shell; v <= 1.8 * shell; v += .65) {
+        plot(crab.x + u, y + v, .52 + .15 * shell - .045 * v + .08 * hash(Math.round(u), Math.round(v)), 8);
+      }
+    }
+    for (const side of [-1, 1]) plot(crab.x + side * size * .39, y - 2.7, .22, 8);
+  }
+}
+
 function drawKelp(time) {
   for (const stalk of kelp) {
     const drift = currentAt(stalk.x, stalk.foot - stalk.height * .6, time);
@@ -422,7 +650,7 @@ function drawGrid(tick) {
     ctx.fillStyle = background;
     ctx.fillRect(x, y, cellWidth, cellHeight);
     ctx.fillStyle = shades[hue[i]][shade];
-    ctx.fillText(String.fromCharCode(glyph), x + cellWidth / 2, y + cellHeight / 2);
+    ctx.fillText(String.fromCharCode(glyph), x, y + 7.6, cellWidth);
   }
 }
 
@@ -450,9 +678,8 @@ function frame(now) {
     }
   }
   const sharks = swimmers.filter(animal => animal.kind === "shark");
-  for (const school of swimmers) {
-    if (school.kind === "school") updateSchool(school, sharks, time, delta);
-  }
+  const schools = swimmers.filter(animal => animal.kind === "school");
+  for (const school of schools) updateSchool(school, schools, sharks, time, delta);
   updateEncounters(time, delta);
   const backToFront = [...swimmers, ...visitors];
   if (closeWhale) backToFront.push(closeWhale);
@@ -464,6 +691,8 @@ function frame(now) {
       drawVisitor(animal, time);
     }
   }
+  drawStarfish(time, delta);
+  drawCrabs(time, delta);
   drawKelp(time);
   drawGrid(Math.floor(time * 17));
 }
