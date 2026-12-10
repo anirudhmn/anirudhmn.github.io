@@ -134,7 +134,7 @@ function rain(time, flash) {
 }
 
 const reducedFlashes = matchMedia("(prefers-reduced-motion: reduce)").matches;
-let nextStrike = 3 + Math.random() * 5;
+let nextStrike = 2 + Math.random() * 2;
 let strike = null;
 
 function traceBolt(path, vertices, strength) {
@@ -166,7 +166,7 @@ function lightning(time) {
       [fork - 24, 29], [fork - 26, 36]], .7);
     traceBolt(path, [[lower + 7, 29], [lower + 17, 31], [lower + 21, 37]], .6);
     strike = { time, loud, x, path };
-    nextStrike = time + 8 + Math.random() * 13;
+    nextStrike = time + 4 + Math.random() * 6;
   }
   if (!strike) return 0;
   const age = time - strike.time;

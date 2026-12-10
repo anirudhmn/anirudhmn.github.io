@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Balloon</title>
+    <style>
+        html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #090f16; }
+        canvas { display: block; width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+<canvas role="img" aria-label="Hot-air balloons drifting across a landscape rendered in flickering ASCII"></canvas>
+<script>
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+const glyphs = ' .:irsox%#@';
+const palettes = [
+    [[187, 76, 53], [237, 177, 108], [87, 62, 78]],
+    [[48, 99, 115], [124, 163, 163], [209, 173, 106]],
+    [[172, 113, 44], [215, 172, 84], [118, 63, 45]],
+    [[116, 68, 96], [173, 120, 134], [216, 173, 119]],
+    [[82, 107, 75], [170, 174, 115], [54, 78, 68]]
+];
+const air = [128, 145, 155];
+const amber = [255, 166, 64];
+const clamp = (value, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, value));
+const luma = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+const between = (lo, hi) => lo + Math.random() * (hi - lo);
+let cols, rows, cellWidth, cellHeight, base, frame;
+let elapsed = 0;
+let lastFrame;
+let balloons = [];
+
+function resize() {
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(innerWidth * ratio));
+    canvas.height = Math.max(1, Math.round(innerHeight * ratio));
+    cols = Math.max(78, Math.min(240, Math.round(innerWidth / 4)));
+    cellWidth = canvas.width / cols;
+    cellHeight = cellWidth * 1.65;
+    rows = Math.ceil(canvas.height / cellHeight);
+    buildLandscape();
+    ctx.font = cellHeight * 0.97 + 'px monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+}
+
+function smooth(lo, hi, value) {
+    const t = clamp((value - lo) / (hi - lo));
+    return t * t * (3 - 2 * t);
+}
+
+function hash(x, y) {
+    const bits = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0;
+    return ((Math.imul(bits ^ (bits >>> 13), 1274126177) >>> 0) & 65535) / 65535;
+}
+
+function noise(x, y) {
+    const a = Math.floor(x), b = Math.floor(y);
+    const u = smooth(0, 1, x - a), v = smooth(0, 1, y - b);
+    return mix(mix(hash(a, b), hash(a + 1, b), u), mix(hash(a, b + 1), hash(a + 1, b + 1), u), v);
+}
+
+const mix = (a, b, t) => a + (b - a) * t;
+const blend = (a, b, t) => a.map((value, k) => mix(value, b[k], t));
+
+function buildLandscape() {
+    base = new Float32Array(cols * rows * 3);
+    frame = new Float32Array(base.length);
+    const aspect = canvas.width / canvas.height;
+    const sunX = Math.min(aspect * 0.39, 0.72);
+    const sunY = 0.36;
+    const pyramidX = -Math.min(aspect * 0.11, 0.22);
+    const pyramidWidth = Math.min(1, aspect * 0.95);
+    const faces = makeTerraces(pyramidX, pyramidWidth);
+    for (let row = 0; row < rows; row++) {
+        const y = (row + 0.5) * cellHeight / canvas.height;
+        for (let col = 0; col < cols; col++) {
+            const x = ((col + 0.5) / cols - 0.5) * aspect;
+            const grain = hash(col, row) - 0.5;
+            const atmosphere = Math.exp(-Math.hypot((x - sunX) * 2.4, (y - sunY) * 7));
+            const rock = terraceAt(faces, x, y);
+            const color = rock
+                ? shadeTerrace(rock, x, y, grain)
+                : landscapeColor(x, y, sunX, sunY, atmosphere, grain);
+            base.set(color, (row * cols + col) * 3);
+        }
+    }
+}
+
+function landscapeColor(x, y, sunX, sunY, glow, grain) {
+    const ridge = 0.46 - 0.115 * Math.exp(-((x + 0.64) ** 2) * 3.5)
+        + (noise(x * 8 + 30, 3) - 0.5) * 0.031 + (noise(x * 24 + 11, 4) - 0.5) * 0.010;
+    if (y < ridge) {
+        const horizon = smooth(0.08, 0.47, y);
+        let sky = blend([63, 91, 119], [145, 161, 163], horizon);
+        sky = blend(sky, [236, 186, 121], glow * 0.83);
+        const distance = Math.hypot(x - sunX, (y - sunY));
+        const cloudX = x * (5.5 + y * 8) + y * 4;
+        const cloudY = y * 31 + x * 2;
+        const field = noise(cloudX, cloudY) * 0.62 + noise(cloudX * 2.2 + 21, cloudY * 2) * 0.28
+            + noise(cloudX * 4.3, cloudY * 4) * 0.10;
+        const cloud = smooth(0.43, 0.69, field) * (1 - smooth(0.29, 0.49, y) * 0.7);
+        const edge = smooth(0.46, 0.54, field) - smooth(0.54, 0.63, field);
+        const silver = blend([139, 158, 174], [246, 208, 157], glow);
+        sky = blend(sky, silver, cloud * 0.62 + edge * 0.24);
+        sky = blend(sky, [251, 221, 166], 1 - smooth(0.012, 0.041, distance));
+        return sky.map(value => value + grain * 4);
+    }
+
+    const foothill = 0.48 + 0.025 * noise(x * 10 + 42, 5) - 0.018 * Math.sin(x * 6);
+    if (y < foothill) {
+        return blend([69, 94, 112], [175, 172, 147], clamp(0.18 + glow * 0.61 + (y - ridge) * 2.4));
+    }
+
+    const depth = smooth(0.49, 0.94, y);
+    const z = 1 / Math.max(0.042, y - 0.43);
+    const fieldX = x * z * 2.8 + z * 0.55;
+    const fieldY = z * 2.9;
+    const patch = hash(Math.floor(fieldX), Math.floor(fieldY));
+    const hedges = smooth(0.39, 0.83, noise(fieldX * 2.6, fieldY * 2.8));
+    const earth = blend([49, 64, 51], [112, 109, 74], patch);
+    let ground = blend(earth, [27, 47, 44], hedges * 0.72);
+    const road = Math.abs(x - (0.62 - (y - 0.52) * 1.12));
+    ground = blend(ground, [154, 129, 91], (1 - smooth(0.003, 0.017 + depth * 0.013, road)) * 0.64);
+    const town = noise(fieldX * 5, fieldY * 6);
+    const roofs = smooth(0.68, 0.88, town) * (1 - depth);
+    ground = blend(ground, [178, 164, 141], roofs * 0.67);
+    const mist = blend([118, 143, 146], [192, 171, 135], glow);
+    return blend(ground, mist, (1 - depth) * 0.74).map(value => value + grain * (8 + depth * 8));
+}
+
+function makeTerraces(x, width) {
+    const faces = [];
+    const corners = [[-0.52, -0.008], [-0.13, -0.135], [0.48, -0.035], [0.065, 0.15]];
+    const ring = (scale, rise) => corners.map(([px, py]) => [x + px * width * scale, 0.83 + py * width * scale - rise]);
+    const add = (points, color, kind) => {
+        const ys = points.map(point => point[1]);
+        faces.push({ points, color, kind, top: Math.min(...ys), bottom: Math.max(...ys) });
+    };
+    const stitch = (lower, upper, colors, kind) => {
+        add([lower[0], lower[3], upper[3], upper[0]], colors[0], kind);
+        add([lower[3], lower[2], upper[2], upper[3]], colors[1], kind);
+    };
+    const stone = [[103, 105, 93], [157, 135, 104]];
+    const walkway = [[163, 157, 129], [194, 163, 121]];
+    const levels = 5;
+    for (let i = 0; i < levels; i++) {
+        const scale = 1 - i * 0.126, rise = i * 0.054;
+        const baseRing = ring(scale, rise);
+        const ledge = ring(scale - 0.081, rise + 0.047);
+        const next = ring(scale - 0.126, rise + 0.054);
+        stitch(baseRing, ledge, stone, 'wall');
+        stitch(ledge, next, walkway, 'ledge');
+        const stairEdge = (quad, f) => [mix(quad[0][0], quad[3][0], f), mix(quad[0][1], quad[3][1], f)];
+        add([stairEdge(baseRing, 0.40), stairEdge(baseRing, 0.57), stairEdge(next, 0.57), stairEdge(next, 0.40)],
+            [139, 132, 113], 'stairs');
+    }
+    add(ring(1 - levels * 0.126, levels * 0.054), [137, 132, 115], 'summit');
+    return faces;
+}
+
+function terraceAt(faces, x, y) {
+    for (let i = faces.length - 1; i >= 0; i--) {
+        const face = faces[i];
+        if (y < face.top || y > face.bottom) continue;
+        let inside = false;
+        for (let j = 0, k = face.points.length - 1; j < face.points.length; k = j++) {
+            const [ax, ay] = face.points[j], [bx, by] = face.points[k];
+            if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside;
+        }
+        if (inside) return face;
+    }
+}
+
+function shadeTerrace(face, x, y, grain) {
+    const masonry = noise(x * 156 + y * 21, y * 250) - 0.5;
+    const course = (y + x * 0.10) * (face.kind === 'stairs' ? 180 : 96);
+    const joint = (face.kind === 'stairs' || face.kind === 'wall') && course - Math.floor(course) < 0.22;
+    return face.color.map(value => value * 0.79 + masonry * 21 + grain * 10 - (joint ? 12 : 0));
+}
+
+function makeBalloon(depth, x, y = flightHeight(depth), palette = Math.floor(between(0, palettes.length))) {
+    return {
+        depth, x, y, palette, colors: palettes[palette], phase: between(0, Math.PI * 2),
+        speed: between(0.0016, 0.0027) + depth * 0.005,
+        lift: between(0.001, 0.003) * (0.15 + depth),
+        period: between(18, 36), ignition: between(0, 30),
+        pattern: Math.floor(between(0, 3)), shape: between(0.92, 1.08)
+    };
+}
+
+function paint(x, y, color, coverage, light, haze, heat = 0) {
+    const offset = (y * cols + x) * 3;
+    for (let k = 0; k < 3; k++) {
+        const lit = color[k] * light * (1 - heat) + amber[k] * heat;
+        const atmosphere = air[k] * 0.68 + base[offset + k] * 0.32;
+        const shaded = lit * (1 - haze) + atmosphere * haze;
+        frame[offset + k] += (shaded - frame[offset + k]) * coverage;
+    }
+}
+
+function balloonRadius(depth) {
+    return Math.max(1.5, Math.min(cols, rows * 1.65) * (0.009 + depth ** 2.2 * 0.125));
+}
+
+function flightHeight(depth) {
+    return between(0.29, 0.68) - depth * 0.10;
+}
+
+function drawBalloon(balloon) {
+    const { depth, phase, colors, pattern } = balloon;
+    const r = balloonRadius(depth);
+    const height = r * 0.72 * balloon.shape;
+    const cx = balloon.x * cols + Math.sin(elapsed * 0.44 + phase) * r * 0.10;
+    const cy = balloon.y * rows + Math.sin(elapsed * 0.51 + phase) * height * 0.09;
+    const lean = Math.sin(elapsed * 0.55 + phase) * r * 0.13;
+    const swing = Math.sin(elapsed * 0.55 + phase - 0.7) * r * 0.12;
+    const haze = 0.59 * (1 - depth);
+    const pulse = (elapsed + balloon.ignition) % balloon.period;
+    const warmFabric = [0, 0, 0];
+    const rimTint = [75, 59, 35];
+    const flame = pulse < 1.05 ? Math.sin(Math.PI * pulse / 1.05) : 0;
+    const top = Math.max(0, Math.floor(cy - height - 1));
+    const bottom = Math.min(rows - 1, Math.ceil(cy + 1.68 * height));
+    const left = Math.max(0, Math.floor(cx - r * 1.2 - 1));
+    const right = Math.min(cols - 1, Math.ceil(cx + r * 1.2 + 1));
+
+    for (let y = top; y <= bottom; y++) {
+        const v = (y + 0.5 - cy) / height;
+        // A rounded shoulder transitions into the tapered mouth of the envelope.
+        const profile = Math.sqrt(Math.max(0, 1 - v * v)) * (1 - 0.47 * v);
+        for (let x = left; x <= right; x++) {
+            const u = (x + 0.5 - cx - lean * v) / r;
+            if (v > -1 && v < 0.96 && Math.abs(u) < profile + 0.4 / r) {
+                const across = clamp(u / profile, -1, 1);
+                const angle = Math.asin(across);
+                const turn = Math.sin(elapsed * 0.14 + phase) * 0.36;
+                const gore = (angle + Math.PI / 2) * (10 / Math.PI) + 2 + turn;
+                const panel = Math.floor(gore);
+                const seam = Math.pow(Math.abs(Math.cos(gore * Math.PI)), 20);
+                const band = v > -0.43 + 0.10 * across ** 2 && v < -0.22 + 0.10 * across ** 2;
+                const stripe = Math.abs(v - 0.14 + 0.22 * Math.abs(across)) < 0.12;
+                const color = pattern === 0 ? colors[panel % 2 === 0 ? 0 : 2] :
+                    pattern === 1 ? colors[band ? 1 : (panel % 4 === 0 ? 2 : 0)] :
+                    colors[stripe ? 1 : (panel % 3 === 0 ? 2 : 0)];
+                const normalZ = Math.sqrt(Math.max(0, 1 - across ** 2)) * Math.sqrt(1 - v * v);
+                const rim = clamp((across - 0.48) / 0.52) ** 2 * clamp(1 - v * 0.8);
+                const light = (0.49 + depth * 0.14 + 0.31 * normalZ + 0.26 * rim + 0.10 * clamp(-v)) *
+                    (1 - seam * 0.13) * (v > 0.85 ? 0.75 : 1);
+                for (let k = 0; k < 3; k++) warmFabric[k] = color[k] + rim * rimTint[k];
+                const heatedFabric = flame * clamp((v - 0.48) * 2) * (1 - across ** 2) * 0.52;
+                paint(x, y, warmFabric, clamp((profile - Math.abs(u)) * r + 0.5), light, haze, heatedFabric);
+            }
+
+            const basketX = cx + lean * 0.96 + swing;
+            const basketU = (x + 0.5 - basketX) / r;
+            if (v > 0.89 && v < 1.32) {
+                const descent = clamp((v - 0.96) / 0.36);
+                const cableCenter = cx + lean * 0.96 + swing * descent;
+                const cableSpacing = r * (0.15 - 0.035 * descent);
+                const distance = Math.abs(Math.abs(x + 0.5 - cableCenter) - cableSpacing);
+                paint(x, y, [64, 56, 47], clamp(0.62 - distance), 1, haze);
+                if (flame > 0.08 && v > 1.23 - 0.36 * flame) {
+                    const burnerX = basketX - swing * (1 - descent);
+                    const plume = clamp(0.65 + r * 0.046 - Math.abs(x + 0.5 - burnerX));
+                    paint(x, y, [255, 222, 151], plume * flame, 1, haze * 0.5);
+                }
+            }
+            if (v >= 1.30 && v < 1.57) {
+                const halfWidth = r * (0.19 - 0.11 * (v - 1.30));
+                const coverage = clamp(halfWidth - Math.abs(basketU * r) + 0.5);
+                const basket = v < 1.37 ? [123, 94, 64] : [94, 66, 43];
+                paint(x, y, basket, coverage, 0.90 - basketU * 0.8, haze);
+            }
+        }
+    }
+}
+
+function draw(now) {
+    requestAnimationFrame(draw);
+    if (lastFrame !== undefined && now - lastFrame < 1000 / 30 - 1) return;
+    const dt = lastFrame === undefined ? 0 : Math.min(0.08, (now - lastFrame) / 1000);
+    lastFrame = now;
+    elapsed += dt;
+
+    frame.set(base);
+    for (const balloon of balloons) {
+        balloon.x += balloon.speed * dt;
+        balloon.y -= balloon.lift * dt;
+        const margin = (balloonRadius(balloon.depth) * 1.25 + 2) / cols;
+        const topMargin = (balloonRadius(balloon.depth) * 1.4 + 2) / rows;
+        if (balloon.x > 1 + margin || balloon.y < -topMargin) {
+            const entry = balloon.depth > 0.88 ? between(0.50, 0.80) : -margin;
+            const altitude = balloon.depth > 0.88 ? -topMargin : flightHeight(balloon.depth);
+            Object.assign(balloon, makeBalloon(balloon.depth, entry, altitude, balloon.palette));
+            if (balloon.depth > 0.88) balloon.lift = -0.0038;
+        } else if (balloon.depth > 0.88) {
+            const targetLift = balloon.y > 0.20 ? 0.0003 : -0.0038;
+            balloon.lift += (targetLift - balloon.lift) * dt * 0.3;
+        }
+        drawBalloon(balloon);
+    }
+
+    ctx.fillStyle = '#090f16';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+            const i = (y * cols + x) * 3;
+            const red = frame[i], green = frame[i + 1], blue = frame[i + 2];
+            const luminance = luma(red, green, blue);
+            const density = 2.7 + luminance / 255 * 6.7;
+            const glyph = glyphs[clamp(Math.round(density + between(-0.52, 0.52)), 1, glyphs.length - 1)];
+            const gain = between(1.27, 1.39);
+            ctx.fillStyle = `rgb(${clamp(red * gain, 0, 255) | 0},${clamp(green * gain, 0, 255) | 0},${clamp(blue * gain, 0, 255) | 0})`;
+            ctx.fillText(glyph, (x + 0.5) * cellWidth, (y + 0.5) * cellHeight);
+        }
+    }
+}
+
+function start() {
+    resize();
+    balloons = Array.from({ length: 17 }, (_, i) => {
+        const x = (i + between(0.1, 0.9)) / 17;
+        return makeBalloon(between(0.02, 0.40), x, between(0.15, 0.53));
+    });
+    balloons.push(
+        makeBalloon(0.68, 0.16, 0.27, 1),
+        makeBalloon(0.54, 0.26, 0.50, 2),
+        makeBalloon(0.56, 0.48, 0.35, 3),
+        makeBalloon(0.68, 0.92, 0.53, 2),
+        makeBalloon(0.62, 0.38, 0.12, 4),
+        makeBalloon(1, 0.72, 0.17, 0)
+    );
+    balloons.at(-1).pattern = 2;
+    balloons.at(-6).pattern = 1;
+    balloons.sort((a, b) => a.depth - b.depth);
+    window.addEventListener('resize', resize);
+    requestAnimationFrame(draw);
+}
+start();
+</script>
+</body>
+</html>
